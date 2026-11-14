@@ -10023,50 +10023,61 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   function loadPageOpenCount() {
     const num = document.getElementById("title-open-count-num");
     if (!num) return;
-    const endpoints = [
-      {
-        url: "https://tally.yuki.sh/hits/yura-rpg-sakasagaminoyura/opens.json",
-        read: function (data) {
-          if (!data || typeof data.visit !== "number" || !isFinite(data.visit)) return null;
-          return data.visit;
-        },
-      },
-      {
-        url: "https://countapi.mileshilliard.com/api/v1/hit/yura-rpg-sakasagaminoyura",
-        read: function (data) {
-          if (!data || data.value == null || data.value === "") return null;
-          const n = Number(data.value);
-          return isFinite(n) ? n : null;
-        },
-      },
-    ];
-    function tryAt(i) {
-      if (i >= endpoints.length) {
-        num.textContent = "\u2014";
-        return;
-      }
-      const ep = endpoints[i];
+    // Opens recorded on countapi after tally.yuki.sh retired /hits/ (2026-11-14)
+    // and before this page switched to POST /counters/. Add them back on the tally path.
+    const CUTOVER_COUNTAPI_OFFSET = 6;
+    // Last known tally visit from the KV migration, just before this page began
+    // POSTing to the new API. If tally fails, show this plus the live countapi
+    // value so the title never jumps down to a tiny number.
+    const TALLY_FALLBACK_BASE = 486;
+    const tallyUrl = "https://tally.yuki.sh/counters/yura-rpg-sakasagaminoyura/opens";
+    const countapiUrl = "https://countapi.mileshilliard.com/api/v1/hit/yura-rpg-sakasagaminoyura";
+    function show(n) {
+      num.textContent = String(Math.max(0, Math.floor(n)));
+    }
+    function tryCountapi() {
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
       const timer = setTimeout(function () {
         if (ctrl) ctrl.abort();
       }, 8000);
-      fetch(ep.url, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+      fetch(countapiUrl, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
         .then(function (res) {
           if (!res.ok) throw new Error("status");
           return res.json();
         })
         .then(function (data) {
-          const n = ep.read(data);
-          if (n == null) throw new Error("body");
+          if (!data || data.value == null || data.value === "") throw new Error("body");
+          const n = Number(data.value);
+          if (!isFinite(n)) throw new Error("body");
           clearTimeout(timer);
-          num.textContent = String(Math.max(0, Math.floor(n)));
+          show(TALLY_FALLBACK_BASE + n);
         })
         .catch(function () {
           clearTimeout(timer);
-          tryAt(i + 1);
+          num.textContent = "\u2014";
         });
     }
-    tryAt(0);
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = setTimeout(function () {
+      if (ctrl) ctrl.abort();
+    }, 8000);
+    // POST increments and returns {visit, visitor, digits}. Do not set
+    // cache:"no-store" or a JSON Content-Type: Tallyflare's preflight allows
+    // only the Content-Type header (Access-Control-Allow-Origin: *).
+    fetch(tallyUrl, { method: "POST", signal: ctrl ? ctrl.signal : undefined })
+      .then(function (res) {
+        if (!res.ok) throw new Error("status");
+        return res.json();
+      })
+      .then(function (data) {
+        if (!data || typeof data.visit !== "number" || !isFinite(data.visit)) throw new Error("body");
+        clearTimeout(timer);
+        show(data.visit + CUTOVER_COUNTAPI_OFFSET);
+      })
+      .catch(function () {
+        clearTimeout(timer);
+        tryCountapi();
+      });
   }
 
   // ---------- Title / New Game ----------
