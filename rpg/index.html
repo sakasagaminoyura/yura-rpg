@@ -2428,6 +2428,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         overworldMapRev: 3, // 3 = 北の森を別マップ5層化（全体マップは南フィールドのみ）
         northWoodsMapRev: 2, // 2 = 北の森各層40×26・層内の深さで遭遇Lv上昇
         nwPacks: {}, // 北の森の群れ：{ "層-番号": 倒した日(gameDay) }。復活日数を過ぎると再出現
+        onsenUsed: {}, // 北の森の温泉：{ "層": 入った日(gameDay) }。1日あけるとまた入れる
         northWoodsPackRev: 1, // 1 = 北の森に見える群れを配置
       },
       player: {
@@ -2933,6 +2934,9 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     // 北の森の群れ（2026-10）：旧セーブには記録がないので全群れ健在で始める。
     if (!state.flags.nwPacks || typeof state.flags.nwPacks !== "object" || Array.isArray(state.flags.nwPacks)) {
       state.flags.nwPacks = {};
+    }
+    if (!state.flags.onsenUsed || typeof state.flags.onsenUsed !== "object" || Array.isArray(state.flags.onsenUsed)) {
+      state.flags.onsenUsed = {};
     }
     if (!parsed.flags || !parsed.flags.northWoodsPackRev) {
       // 群れのマスの上で保存されていたら、その層の入口へ
@@ -6053,6 +6057,29 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       if (!exploreWalk) drawExploreCanvas(performance.now());
     }, 120);
   }
+  function drawNwSpring(ctx, camPx, camPy, vw, vh) {
+    if (!explore || !isNorthWoodsMap(explore.mapId)) return;
+    const sp = northWoodsSpringOnMap(explore.mapId);
+    if (!sp) return;
+    const cx = sp.x * PX + PX / 2 - camPx;
+    const cy = sp.y * PX + PX / 2 - camPy;
+    if (cx < -PX * 2 || cy < -PX * 2 || cx > vw + PX * 2 || cy > vh + PX * 2) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 9, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(120, 210, 230, 0.35)";
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#b8f0ff";
+    ctx.stroke();
+    ctx.font = "14px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText("♨", cx, cy + 1);
+    ctx.restore();
+  }
+
   function drawNwPacks(ctx, camPx, camPy, vw, vh) {
     if (!explore || !isNorthWoodsMap(explore.mapId)) return;
     const packs = nwPacksOnMap(explore.mapId);
@@ -6413,6 +6440,118 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     });
     return packs;
   }
+  /** 脇道の行き止まり寄り。群れ・出入口の前・通路の要所には置かない。 */
+  function placeNorthWoodsSpring(layer, tiles, depth, W, H, mid, packs) {
+    const walk = (c) => c === "g" || c === ".";
+    const neighbors = (x, y) => {
+      let n = 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const c = tiles[ny][nx];
+        if (c !== "#" && c !== "~") n++;
+      }
+      return n;
+    };
+    const gapLow = layer % 2 === 1 ? 6 : W - 7;
+    const sideX = W - 1 - gapLow;
+    const preferY = H - 4;
+    let best = null;
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        if (!walk(tiles[y][x])) continue;
+        if (packs.some((p) => p.x === x && p.y === y)) continue;
+        if (Math.abs(x - mid) <= 2 && (y <= 3 || y >= H - 4)) continue;
+        const n = neighbors(x, y);
+        if (n > 2) continue; // 行き止まり、または脇道の端寄り
+        const distPack = packs.reduce((m, p) => Math.min(m, Math.abs(p.x - x) + Math.abs(p.y - y)), 99);
+        if (distPack < 4) continue;
+        const score = Math.abs(x - sideX) + Math.abs(y - preferY) + (n === 1 ? 0 : 2);
+        if (!best || score < best.score) best = { x: x, y: y, score: score, depth: depth[y][x] };
+      }
+    }
+    if (!best) {
+      // 予備：脇道の近くで群れから離れた床
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          if (!walk(tiles[y][x])) continue;
+          if (packs.some((p) => Math.abs(p.x - x) + Math.abs(p.y - y) < 4)) continue;
+          const score = Math.abs(x - sideX) + Math.abs(y - preferY);
+          if (!best || score < best.score) best = { x: x, y: y, score: score, depth: depth[y][x] };
+        }
+      }
+    }
+    return best ? { layer: layer, x: best.x, y: best.y, depth: best.depth } : null;
+  }
+
+  function northWoodsSpringOnMap(mapId) {
+    const layer = northWoodsLayerOf(mapId);
+    const m = layer ? EXPLORE_NORTHWOODS[layer] : null;
+    return m && m.spring ? m.spring : null;
+  }
+
+  function springReady(layer) {
+    if (!state.flags.onsenUsed || typeof state.flags.onsenUsed !== "object") state.flags.onsenUsed = {};
+    const used = state.flags.onsenUsed[String(layer)];
+    if (used == null) return true;
+    return (state.flags.gameDay || 1) - Number(used) >= 1;
+  }
+
+  function openNorthWoodsSpring(spring) {
+    if (!spring) return;
+    const layer = spring.layer;
+    $("#modal-title").textContent = "温泉";
+    $("#modal-btns").innerHTML = "";
+    const ready = springReady(layer);
+    $("#modal-body").textContent = ready
+      ? "湯けむりが立ちのぼる温泉だ。入って休む？"
+      : "湯けむりは見える。でも、この温泉には今日はもう入ったわ。また明日にしましょう。";
+    const add = (label, fn, cls) => {
+      const b = document.createElement("button");
+      b.className = "btn " + (cls || "");
+      b.textContent = label;
+      b.onclick = fn;
+      $("#modal-btns").appendChild(b);
+    };
+    if (ready) {
+      add("湯に入る", () => {
+        hideModal();
+        batheNorthWoodsSpring(layer);
+      }, "btn-gold");
+    }
+    add(ready ? "やめておく" : "立ち去る", () => {
+      hideModal();
+      if (explore) explore.encounterLock = false;
+      setExploreMsg(ready ? "温泉をあとにした。" : "今日はもう入った温泉だ。また明日にしましょう。");
+    });
+    showModal();
+  }
+
+  function batheNorthWoodsSpring(layer) {
+    if (!springReady(layer)) return;
+    state.player.clothes = state.player.maxClothes;
+    state.player.youriki = state.player.maxYouriki;
+    if (!state.flags.onsenUsed || typeof state.flags.onsenUsed !== "object") state.flags.onsenUsed = {};
+    state.flags.onsenUsed[String(layer)] = state.flags.gameDay || 1;
+    refreshAllHuds();
+    if (explore) {
+      saveExploreResume();
+      state._resumeExploreAfterStory = explore.mapId;
+    }
+    startStory([
+      {
+        speaker: "結羅",
+        text: "湯けむりの中で、あたしは黒髪をほどいて湯に沈めた。ほどけた髪が、湯の面にゆっくり広がっていく。",
+        img: ASSETS.dialogue,
+      },
+      {
+        speaker: "結羅",
+        text: "傷んだ着物も、妖力も、湯のぬくもりで満ちていく。……魂櫛だけは、ここでは癒えない。巣へ戻るまで、このままよ。",
+        img: ASSETS.dialogue,
+      },
+    ]);
+  }
+
   function buildNorthWoodsLayer(layer) {
     const W = NORTH_WOODS_W;
     const H = NORTH_WOODS_H;
@@ -6487,9 +6626,11 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     );
     const rows = tiles.map((r) => r.join(""));
     const packs = placeNorthWoodsPacks(layer, tiles, depth, W, H, mid);
+    const spring = placeNorthWoodsSpring(layer, tiles, depth, W, H, mid, packs);
     return {
       id: "northwoods" + layer,
       packs: packs,
+      spring: spring,
       name: "北の森" + layer + "層",
       layer: layer,
       safe: false,
@@ -7153,6 +7294,12 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     updateExploreAreaChrome();
     const tile = explore.tiles[explore.y][explore.x];
     if (handleExploreTile(tile)) return;
+    const springHere = isNorthWoodsMap(explore.mapId) ? northWoodsSpringOnMap(explore.mapId) : null;
+    if (springHere && springHere.x === explore.x && springHere.y === explore.y) {
+      explore.encounterLock = true;
+      openNorthWoodsSpring(springHere);
+      return;
+    }
     maybeExploreRandomEncounter(tile);
   }
 
@@ -7271,6 +7418,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     drawVillageAHighlight(ctx, camPx, camPy);
     // 北の森：妖怪の群れ（👹 赤い脈動）と主（🐲 金の脈動）
     drawNwPacks(ctx, camPx, camPy, vw, vh);
+    drawNwSpring(ctx, camPx, camPy, vw, vh);
 
     // Hair strands (hair barrier mode)
     if (exploreHairMode && exploreHairMode.path && exploreHairMode.path.length) {
@@ -7444,6 +7592,30 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       ctx.restore();
     }
 
+    // 北の森：温泉
+    if (isNorthWoodsMap(mapId)) {
+      const sp = northWoodsSpringOnMap(mapId);
+      if (sp) {
+        const cx = ox + (sp.x + 0.5) * scale;
+        const cy = oy + (sp.y + 0.5) * scale;
+        const r = Math.max(6, scale * 0.55);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(120, 210, 230, 0.4)";
+        ctx.fill();
+        ctx.strokeStyle = "#b8f0ff";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = Math.max(10, Math.round(scale * 0.9)) + "px sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText("♨", cx, cy + 1);
+        ctx.restore();
+      }
+    }
+
     const player = getWorldMapPlayerPosition();
     if (player && player.x != null && player.y != null) {
       const px = ox + (player.x + 0.5) * scale;
@@ -7480,7 +7652,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     const layer = northWoodsLayerOf(mapId);
     if (caption) {
       caption.textContent = layer
-        ? ("北の森" + layer + "層。結羅の現在位置を赤丸で表示　👹＝妖怪の群れ　🐲＝主")
+        ? ("北の森" + layer + "層。結羅の現在位置を赤丸で表示　👹＝妖怪の群れ　🐲＝主　♨＝温泉")
         : "フィールド全域（南フィールドのみ。北の森は別マップ）。結羅の現在位置を赤丸で表示";
     }
     drawWorldMapCanvas();
@@ -8277,6 +8449,12 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     }
     let level = t.min + ((Math.random() * (t.max - t.min + 1)) | 0);
     if (o.lvMul) level = Math.max(1, Math.round(level * o.lvMul));
+    // 2層の野良だけ：入口付近を1層の奥（約Lv73〜80）につなぎ、深さ0.5で従来の強さへ戻す。群れは対象外。
+    if (o.wild && (layer || 1) === 2 && typeof depth === "number" && isFinite(depth) && depth < 0.5) {
+      const tRamp = Math.max(0, depth) / 0.5;
+      const entranceLv = 76;
+      if (level > entranceLv) level = Math.round(entranceLv * (1 - tRamp) + level * tRamp);
+    }
     // Keep finite UI-safe integers (no NaN/Infinity even at Lv1200).
     return makeNorthWoodsFoeAt(t, level, o.hpMul || 1);
   }
@@ -8445,7 +8623,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       const n = Math.random() < 0.28 ? 2 : 1;
       foes = [];
       const nwDepth = northWoodsDepthAt(explore.mapId, explore.x, explore.y);
-      for (let i = 0; i < n; i++) foes.push(rollNorthWoodsFoe(nwLayer, nwDepth));
+      for (let i = 0; i < n; i++) foes.push(rollNorthWoodsFoe(nwLayer, nwDepth, { wild: true }));
       const shown = foes.map((f) => f.name).join("、");
       encMsg = "北の森" + nwLayer + "層の野良妖怪に遭遇した！ " + shown;
       winMsg = "北の森の野良妖怪を退けた。";
