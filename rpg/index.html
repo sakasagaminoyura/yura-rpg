@@ -6059,11 +6059,10 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   }
   function drawNwSpring(ctx, camPx, camPy, vw, vh) {
     if (!explore || !isNorthWoodsMap(explore.mapId)) return;
-    const sp = northWoodsSpringOnMap(explore.mapId);
-    if (!sp) return;
+    for (const sp of northWoodsSpringsOnMap(explore.mapId)) {
     const cx = sp.x * PX + PX / 2 - camPx;
     const cy = sp.y * PX + PX / 2 - camPy;
-    if (cx < -PX * 2 || cy < -PX * 2 || cx > vw + PX * 2 || cy > vh + PX * 2) return;
+    if (cx < -PX * 2 || cy < -PX * 2 || cx > vw + PX * 2 || cy > vh + PX * 2) continue;
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, 9, 0, Math.PI * 2);
@@ -6078,6 +6077,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     ctx.fillStyle = "#ffffff";
     ctx.fillText("♨", cx, cy + 1);
     ctx.restore();
+    }
   }
 
   function drawNwPacks(ctx, camPx, camPy, vw, vh) {
@@ -6490,6 +6490,13 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     return m && m.spring ? m.spring : null;
   }
 
+  function northWoodsSpringsOnMap(mapId) {
+    const layer = northWoodsLayerOf(mapId);
+    const m = layer ? EXPLORE_NORTHWOODS[layer] : null;
+    if (!m || !m.spring) return [];
+    return m.extraSprings ? [m.spring, ...m.extraSprings] : [m.spring];
+  }
+
   function springReady(layer) {
     if (!state.flags.onsenUsed || typeof state.flags.onsenUsed !== "object") state.flags.onsenUsed = {};
     const used = state.flags.onsenUsed[String(layer)];
@@ -6499,7 +6506,8 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
 
   function openNorthWoodsSpring(spring) {
     if (!spring) return;
-    const layer = spring.layer;
+    // 既存の温泉は層番号の記録をそのまま使い、追加の温泉だけ別々に記録する
+    const layer = spring.id || spring.layer;
     $("#modal-title").textContent = "温泉";
     $("#modal-btns").innerHTML = "";
     const ready = springReady(layer);
@@ -6627,10 +6635,15 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     const rows = tiles.map((r) => r.join(""));
     const packs = placeNorthWoodsPacks(layer, tiles, depth, W, H, mid);
     const spring = placeNorthWoodsSpring(layer, tiles, depth, W, H, mid, packs);
+    // 1層西側の群れ (5,16) の近く。行き止まり寄りの脇道に追加。
+    const extraSprings = layer === 1
+      ? [{ id: "1-west", layer: 1, x: 1, y: 16, depth: depth[16][1] }]
+      : [];
     return {
       id: "northwoods" + layer,
       packs: packs,
       spring: spring,
+      extraSprings: extraSprings,
       name: "北の森" + layer + "層",
       layer: layer,
       safe: false,
@@ -7294,7 +7307,9 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     updateExploreAreaChrome();
     const tile = explore.tiles[explore.y][explore.x];
     if (handleExploreTile(tile)) return;
-    const springHere = isNorthWoodsMap(explore.mapId) ? northWoodsSpringOnMap(explore.mapId) : null;
+    const springHere = isNorthWoodsMap(explore.mapId)
+      ? northWoodsSpringsOnMap(explore.mapId).find((sp) => sp.x === explore.x && sp.y === explore.y) || null
+      : null;
     if (springHere && springHere.x === explore.x && springHere.y === explore.y) {
       explore.encounterLock = true;
       openNorthWoodsSpring(springHere);
@@ -7594,8 +7609,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
 
     // 北の森：温泉
     if (isNorthWoodsMap(mapId)) {
-      const sp = northWoodsSpringOnMap(mapId);
-      if (sp) {
+      for (const sp of northWoodsSpringsOnMap(mapId)) {
         const cx = ox + (sp.x + 0.5) * scale;
         const cy = oy + (sp.y + 0.5) * scale;
         const r = Math.max(6, scale * 0.55);
