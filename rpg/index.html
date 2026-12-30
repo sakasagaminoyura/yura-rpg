@@ -1223,6 +1223,89 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
 #btn-guestbook-back { margin-top: 4px; }
 
 
+/* ===== バグ修正 2026-12-30：技ボタンの対象・消費・不足理由 ===== */
+.skill-btn .sk-target {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 0.72rem;
+  color: #f3e2b3;
+  font-weight: normal;
+}
+.skill-btn .sk-cost { font-size: 0.74rem; }
+.skill-btn.skill-unavailable {
+  opacity: 0.85;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+.skill-btn.skill-unavailable .sk-name { color: #b9a98a; }
+.skill-btn .sk-lack {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: #ffb4a8;
+  font-weight: bold;
+}
+
+/* ===== 戦闘ログを読む ===== */
+.combat-log-tools {
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  margin-bottom: -4px;
+}
+.log-read-btn { font-size: 0.75rem; padding: 4px 10px; }
+.story-log-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 5;
+  font-size: 0.75rem;
+  padding: 4px 10px;
+}
+#screen-story { position: relative; }
+.log-viewer {
+  display: none;
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.78);
+  z-index: 60;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+.log-viewer.active { display: flex; }
+.log-viewer-panel {
+  background: var(--panel);
+  border: 2px solid var(--border-gold);
+  width: min(560px, 100%);
+  max-height: 88%;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 8px;
+}
+.log-viewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.log-viewer-head h2 {
+  color: var(--gold);
+  font-size: 1.05rem;
+  margin: 0;
+}
+.log-viewer-body {
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 70vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  text-align: left;
+}
+
 </style>
 </head>
 <body>
@@ -1491,7 +1574,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     cage: {
       id: "cage",
       name: "髪檻",
-      desc: "髪の檻で動きを封じる",
+      desc: "髪の檻で敵1体の動きを封じる",
       youriki: 10,
       type: "bind",
       power: 8,
@@ -1501,7 +1584,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     basket: {
       id: "basket",
       name: "髪籠",
-      desc: "強固な髪籠で締め上げる",
+      desc: "強固な髪籠で敵全体を締め上げる",
       youriki: 60,
       type: "bind",
       power: 40,
@@ -1511,7 +1594,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     benikasumi: {
       id: "benikasumi",
       name: "紅霞",
-      desc: "鬼の宝刀紅霞を振るう",
+      desc: "鬼の宝刀紅霞で敵1体を斬る",
       youriki: 20,
       type: "sword",
       power: 68,
@@ -1520,7 +1603,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     steal: {
       id: "steal",
       name: "髪を収集",
-      desc: "敵の力を吸い取り妖力回復",
+      desc: "敵1体の力を吸い取り妖力回復",
       youriki: 8,
       type: "steal",
       power: 10,
@@ -2377,7 +2460,10 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   }
 
   function showScreen(id) {
-    if (id !== "explore") stopExploreLoop();
+    if (id !== "explore") {
+      stopExploreLoop();
+      exploreMoveQueue = [];
+    }
     if (id !== "explore") setExploreStatusOpen(false);
     if (id === "title" || id === "map") hideToast();
     $$(".screen").forEach((el) => el.classList.remove("active"));
@@ -3409,6 +3495,8 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   }
 
   function showModal() {
+    exploreMoveQueue = [];
+    explorePendingMove = null;
     $("#overlay").classList.add("active");
   }
   function hideModal() {
@@ -6519,7 +6607,8 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   const VIEW_TH = 11; // tiles visible vertically
   let exploreFacing = 2; // 0=up 1=right 2=down 3=left
   let exploreWalk = null; // { ox, oy, nx, ny, start, dur }
-  let explorePendingMove = null; // one buffered step { dx, dy } (input pacing only)
+  let explorePendingMove = null; // one buffered hold-repeat step { dx, dy }
+  let exploreMoveQueue = []; // separate presses waiting to be walked, one per step
   let explorePendingTimer = 0;
   let exploreLastStepAt = -1e9;
   // Walk feel: the logical tile changes at once and the sprite is drawn there.
@@ -6528,6 +6617,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   // for it, so the drawn sprite trailed the real tile while walking.)
   const EXPLORE_TWEEN_MS = 60;
   const EXPLORE_STEP_MS = 110; // min interval between steps (keeps old walking pace)
+  const EXPLORE_MOVE_QUEUE_MAX = 20;
   let exploreRaf = 0;
   let exploreTileCache = null;
   let explorePlayerCache = null; // [facing][frame]
@@ -6970,6 +7060,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       exploreRaf = 0;
     }
     exploreWalk = null;
+    exploreMoveQueue = [];
     explorePendingMove = null;
     if (explorePendingTimer) {
       clearTimeout(explorePendingTimer);
@@ -7501,6 +7592,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     updateExploreNestMenuButton();
     updateExploreHairButtons();
     renderExplore();
+    updateConqueredRematchButton();
     setExploreMsg(
       mapDef.name +
         "（" +
@@ -7572,7 +7664,86 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     drawExploreCanvas(performance.now());
   }
 
-  function exploreMove(dx, dy) {
+  function clearExploreMoveQueue() {
+    exploreMoveQueue = [];
+    explorePendingMove = null;
+    if (explorePendingTimer) {
+      clearTimeout(explorePendingTimer);
+      explorePendingTimer = 0;
+    }
+  }
+
+  function exploreInputBlocked() {
+    if (!explore) return true;
+    const scr = $("#screen-explore");
+    if (!scr || !scr.classList.contains("active")) return true;
+    const ov = $("#overlay");
+    if (ov && ov.classList.contains("active")) return true;
+    const lv = document.getElementById("log-viewer");
+    if (lv && lv.classList.contains("active")) return true;
+    const wm = $("#world-map-view");
+    if (wm && wm.classList.contains("active")) return true;
+    if (explore.encounterLock && !exploreHairMode) return true;
+    return false;
+  }
+
+  /**
+   * 1回の押し（キーのタップ／十字ボタンのタップ）＝1歩。
+   * 押した分は順番に覚え、既存の歩幅の間隔で1歩ずつ歩く。
+   * キーの長押し（自動リピート）は従来どおり110msごとの繰り返しで、順番待ちには入れない。
+   */
+  function queueExploreMove(dx, dy, isRepeat) {
+    if (!explore) return;
+    if (exploreHairMode) {
+      exploreMove(dx, dy);
+      return;
+    }
+    if (exploreInputBlocked()) {
+      clearExploreMoveQueue();
+      return;
+    }
+    if (isRepeat) {
+      if (exploreMoveQueue.length) return;
+      exploreMove(dx, dy);
+      return;
+    }
+    if (exploreMoveQueue.length >= EXPLORE_MOVE_QUEUE_MAX) return;
+    exploreMoveQueue.push({ dx: dx, dy: dy });
+    pumpExploreMoveQueue();
+  }
+
+  function pumpExploreMoveQueue() {
+    if (!exploreMoveQueue.length) return;
+    if (exploreInputBlocked()) {
+      clearExploreMoveQueue();
+      return;
+    }
+    const wait = EXPLORE_STEP_MS - (performance.now() - exploreLastStepAt);
+    if (wait > 0) {
+      if (!explorePendingTimer) {
+        explorePendingTimer = setTimeout(() => {
+          explorePendingTimer = 0;
+          pumpExploreMoveQueue();
+        }, Math.ceil(wait));
+      }
+      return;
+    }
+    const m = exploreMoveQueue.shift();
+    exploreMove(m.dx, m.dy, true);
+    if (!exploreMoveQueue.length) return;
+    if (exploreInputBlocked()) {
+      clearExploreMoveQueue();
+      return;
+    }
+    if (!explorePendingTimer) {
+      explorePendingTimer = setTimeout(() => {
+        explorePendingTimer = 0;
+        pumpExploreMoveQueue();
+      }, EXPLORE_STEP_MS);
+    }
+  }
+
+  function exploreMove(dx, dy, fromQueue) {
     if (!explore) return;
     if (!$("#screen-explore") || !$("#screen-explore").classList.contains("active")) return;
     // Hair barrier mode: extend strands instead of walking
@@ -7585,12 +7756,14 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       return;
     }
     if (explore.encounterLock) return;
-    // Input pacing: within EXPLORE_STEP_MS of the last step, keep one pending step
-    // and apply it when the interval ends. The real tile does not change meanwhile,
-    // so the drawn sprite is always on the real tile.
+    if (exploreInputBlocked()) {
+      clearExploreMoveQueue();
+      return;
+    }
+    // 長押しの繰り返し：前の一歩から EXPLORE_STEP_MS 以内なら1回分だけ保留する
     const tNow = performance.now();
     const wait = EXPLORE_STEP_MS - (tNow - exploreLastStepAt);
-    if (wait > 0) {
+    if (!fromQueue && wait > 0) {
       explorePendingMove = { dx: dx, dy: dy };
       if (!explorePendingTimer) {
         explorePendingTimer = setTimeout(flushExplorePendingMove, Math.ceil(wait));
@@ -7607,14 +7780,14 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     if (!isExploreWalkable(nx, ny)) {
       const bt = (ny >= 0 && ny < explore.h && nx >= 0 && nx < explore.w) ? explore.tiles[ny][nx] : "#";
       setExploreMsg(bt === "~" ? "深い水だ……渡れない。" : (explore.blockMsg || "行けない……"));
-      explorePendingMove = null;
+      clearExploreMoveQueue();
       drawExploreCanvas(performance.now());
       return;
     }
     // 北の森：見える妖怪の群れのマスには、確認してから踏み込む
     const packHere = isNorthWoodsMap(explore.mapId) ? nwAlivePackAt(explore.mapId, nx, ny) : null;
     if (packHere) {
-      explorePendingMove = null;
+      clearExploreMoveQueue();
       exploreLastStepAt = tNow;
       drawExploreCanvas(tNow);
       confirmNwPackBattle(packHere);
@@ -7622,6 +7795,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     }
     const ox = explore.x;
     const oy = explore.y;
+    explore.prevTile = explore.tiles[oy][ox];
     explore.x = nx;
     explore.y = ny;
     explore.steps++;
@@ -7639,12 +7813,18 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     ensureExploreLoop();
     // Tile events / encounters for the tile we are now standing on.
     onExploreWalkArrive();
+    if (!explore || exploreInputBlocked()) clearExploreMoveQueue();
+    updateConqueredRematchButton();
   }
 
   function flushExplorePendingMove() {
     explorePendingTimer = 0;
     const p = explorePendingMove;
     explorePendingMove = null;
+    if (exploreMoveQueue.length) {
+      pumpExploreMoveQueue();
+      return;
+    }
     if (!p || !explore || explore.encounterLock || exploreHairMode) return;
     exploreMove(p.dx, p.dy);
   }
@@ -7659,6 +7839,113 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
 
   function leaveExploreToMap(mapId, from) {
     enterExplore(mapId, { from: from || "default" });
+  }
+
+  // 制圧済みの地点：踏みこんでも再戦の確認は出さず、通り抜ける
+  const CONQUERED_PLACES = {
+    village: { flag: "villageCleared", name: "村はずれ" },
+    villageA: { flag: "villageACleared", name: "村A" },
+    villageB: { flag: "villageBCleared", name: "村B" },
+    castle: { flag: "castleCleared", name: "城" },
+  };
+
+  function isConqueredPlace(locId) {
+    const c = CONQUERED_PLACES[locId];
+    return !!(c && state.flags[c.flag]);
+  }
+
+  function enterConquerablePlace(locId, lockedMsg) {
+    if (!isConqueredPlace(locId)) return tryStoryExit(locId, lockedMsg);
+    const loc = LOCATIONS.find((l) => l.id === locId);
+    if (!loc || !isLocUnlocked(loc)) return tryStoryExit(locId, lockedMsg);
+    // 地点に入ったときと同じく、巣の奇襲タイマーを進める（同じ地点のマス同士の移動では進めない）
+    const prevTile = explore ? explore.prevTile : null;
+    const tileNow = explore ? explore.tiles[explore.y][explore.x] : null;
+    if (prevTile !== tileNow && state.nestRaid) {
+      if (tickNestRaid(1)) {
+        explore = null;
+        return true;
+      }
+      updateExploreRaidButton();
+    }
+    setExploreMsg(CONQUERED_PLACES[locId].name + "は制圧済み。通り抜ける。「再戦する」で戦える。");
+    refreshAllHuds();
+    return true;
+  }
+
+  /** いま立っている制圧済みの地点（なければ null） */
+  function conqueredPlaceHere() {
+    if (!explore || exploreHairMode) return null;
+    if (explore.mapId !== "overworld" && explore.mapId !== "forest") return null;
+    const tile = explore.tiles[explore.y][explore.x];
+    if (tile === "F") return state.flags.forestCleared ? "forest" : null;
+    const map = { V: "village", A: "villageA", B: "villageB", C: "castle" };
+    const locId = map[tile];
+    return locId && isConqueredPlace(locId) ? locId : null;
+  }
+
+  function updateConqueredRematchButton() {
+    const actions = document.querySelector("#screen-explore .explore-actions");
+    if (!actions) return;
+    let btn = document.getElementById("btn-explore-rematch");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "btn-explore-rematch";
+      btn.className = "btn btn-sm btn-danger";
+      btn.textContent = "再戦する";
+      btn.onclick = () => openConqueredRematch();
+      actions.appendChild(btn);
+    }
+    const here = conqueredPlaceHere();
+    const scr = document.getElementById("screen-explore");
+    btn.style.display = here && scr && scr.classList.contains("active") ? "" : "none";
+  }
+
+  function openConqueredRematch() {
+    const here = conqueredPlaceHere();
+    if (!here) return;
+    clearExploreMoveQueue();
+    if (here === "forest") {
+      explore.encounterLock = true;
+      showModal();
+      $("#modal-title").textContent = "退治屋の陣跡";
+      $("#modal-body").textContent = "再戦しますか？";
+      $("#modal-btns").innerHTML = "";
+      const yes = document.createElement("button");
+      yes.className = "btn btn-gold";
+      yes.textContent = "再戦する";
+      yes.onclick = () => {
+        hideModal();
+        saveExploreResume();
+        beginCombat(
+          [
+            makeEnemy(ENEMY_TMPL.hunter),
+            makeEnemy(ENEMY_TMPL.hunter),
+            makeEnemy(ENEMY_TMPL.monk),
+            makeEnemy(ENEMY_TMPL.wolf),
+          ],
+          () => {
+            state.flags.battlesWon++;
+            state.player.youriki = clamp(state.player.youriki + 12, 0, state.player.maxYouriki);
+            maybeTriggerNestRaidAfterBattle();
+            resumeExplore();
+          }
+        );
+      };
+      const no = document.createElement("button");
+      no.className = "btn";
+      no.textContent = "やめておく";
+      no.onclick = () => {
+        hideModal();
+        if (explore) explore.encounterLock = false;
+        setExploreMsg("先へ進む。");
+      };
+      $("#modal-btns").append(yes, no);
+      return;
+    }
+    saveExploreResume();
+    visitLocation(here);
   }
 
   function tryStoryExit(locId, lockedMsg) {
@@ -7733,42 +8020,8 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
           playScene("forest_intro");
           return true;
         }
-        setExploreMsg("退治屋の残骸……深い森は静まり返っている。");
-        explore.encounterLock = true;
-        showModal();
-        $("#modal-title").textContent = "退治屋の陣跡";
-        $("#modal-body").textContent = "再戦しますか？";
-        $("#modal-btns").innerHTML = "";
-        const yes = document.createElement("button");
-        yes.className = "btn btn-gold";
-        yes.textContent = "再戦する";
-        yes.onclick = () => {
-          hideModal();
-          saveExploreResume();
-          beginCombat(
-            [
-              makeEnemy(ENEMY_TMPL.hunter),
-              makeEnemy(ENEMY_TMPL.hunter),
-              makeEnemy(ENEMY_TMPL.monk),
-              makeEnemy(ENEMY_TMPL.wolf),
-            ],
-            () => {
-              state.flags.battlesWon++;
-              state.player.youriki = clamp(state.player.youriki + 12, 0, state.player.maxYouriki);
-              maybeTriggerNestRaidAfterBattle();
-              resumeExplore();
-            }
-          );
-        };
-        const no = document.createElement("button");
-        no.className = "btn";
-        no.textContent = "やめておく";
-        no.onclick = () => {
-          hideModal();
-          if (explore) explore.encounterLock = false;
-          setExploreMsg("先へ進む。");
-        };
-        $("#modal-btns").append(yes, no);
+        // 制圧済み：通り抜けできる。「再戦する」ボタンから確認を出す
+        setExploreMsg("退治屋の残骸……深い森は静まり返っている。「再戦する」で戦える。");
         return true;
       }
       if (tile === "M") {
@@ -7777,10 +8030,10 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         enterMap();
         return true;
       }
-      if (tile === "V") return tryStoryExit("village", "村はずれ……まだ静かだ。");
-      if (tile === "A") return tryStoryExit("villageA", "村Aへの道はまだ遠い。");
-      if (tile === "B") return tryStoryExit("villageB", "村Bはまだ入れない。");
-      if (tile === "C") return tryStoryExit("castle", "城門は固く閉ざされている。");
+      if (tile === "V") return enterConquerablePlace("village", "村はずれ……まだ静かだ。");
+      if (tile === "A") return enterConquerablePlace("villageA", "村Aへの道はまだ遠い。");
+      if (tile === "B") return enterConquerablePlace("villageB", "村Bはまだ入れない。");
+      if (tile === "C") return enterConquerablePlace("castle", "城門は固く閉ざされている。");
       if (tile === "P") {
         if (state.flags.forestCleared) return tryStoryExit("pass");
         setExploreMsg("西の峠……森の退治屋を片付けてからにしよう。");
@@ -8219,6 +8472,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       renderExplore();
     }
     if (explore) explore.encounterLock = false;
+    updateConqueredRematchButton();
     setExploreMsg(msg || "探索を再開。");
     refreshAllHuds();
   }
@@ -9110,6 +9364,9 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     if (combat && combat._timers) {
       combat._timers.forEach((id) => clearTimeout(id));
     }
+    battleLogFull = [];
+    battleLogLive = true;
+    battleLogLabel = opts.nestDefense ? "巣の防衛戦" : opts.remoteHair ? "見えぬ髪の襲撃" : "戦闘";
     combat = {
       enemies: enemies,
       log: [],
@@ -9394,15 +9651,99 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     void wasNestDefense;
   }
 
+  // 戦闘ログの全文（表示用の combat.log は40行で古い行を消すが、こちらは消さない）
+  let battleLogFull = [];
+  let battleLogLabel = "";
+  let battleLogLive = false;
+
   function addLog(msg, cls) {
     if (!combat) return;
+    if (battleLogLive) battleLogFull.push({ msg, cls: cls || "" });
     combat.log.push({ msg, cls: cls || "" });
     if (combat.log.length > 40) combat.log.shift();
     const el = $("#combat-log");
+    // 上へスクロールして読み返している間は、最下部へ戻さない
+    const stickBottom = el.scrollHeight - el.clientHeight - el.scrollTop <= 6;
+    const prevTop = el.scrollTop;
     el.innerHTML = combat.log
       .map((l) => '<div class="log-line log-' + l.cls + '">' + l.msg + "</div>")
       .join("");
-    el.scrollTop = el.scrollHeight;
+    el.scrollTop = stickBottom ? el.scrollHeight : prevTop;
+  }
+
+  function logLinesHtml(lines) {
+    return lines
+      .map((l) => '<div class="log-line log-' + l.cls + '">' + l.msg + "</div>")
+      .join("");
+  }
+
+  function makeLogReadButton(id) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.id = id;
+    b.className = "btn btn-sm log-read-btn";
+    b.textContent = "ログを読む";
+    b.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openBattleLogViewer();
+    };
+    return b;
+  }
+
+  function ensureLogButtons() {
+    const logEl = document.getElementById("combat-log");
+    if (logEl && !document.getElementById("btn-combat-log-read")) {
+      const row = document.createElement("div");
+      row.className = "combat-log-tools";
+      row.appendChild(makeLogReadButton("btn-combat-log-read"));
+      logEl.parentNode.insertBefore(row, logEl);
+    }
+    const actions = document.querySelector("#screen-explore .explore-actions");
+    if (actions && !document.getElementById("btn-explore-log-read")) {
+      actions.appendChild(makeLogReadButton("btn-explore-log-read"));
+    }
+    const story = document.getElementById("screen-story");
+    if (story && !document.getElementById("btn-story-log-read")) {
+      const b = makeLogReadButton("btn-story-log-read");
+      b.classList.add("story-log-btn");
+      story.appendChild(b);
+    }
+  }
+
+  function openBattleLogViewer() {
+    let ov = document.getElementById("log-viewer");
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.id = "log-viewer";
+      ov.className = "log-viewer";
+      ov.setAttribute("role", "dialog");
+      ov.setAttribute("aria-modal", "true");
+      ov.innerHTML =
+        '<div class="log-viewer-panel">' +
+        '<div class="log-viewer-head"><h2 id="log-viewer-title">戦闘ログ</h2>' +
+        '<button type="button" class="btn btn-sm btn-gold" id="log-viewer-close">閉じる</button></div>' +
+        '<div class="log-viewer-body combat-log" id="log-viewer-body"></div>' +
+        "</div>";
+      (document.getElementById("app") || document.body).appendChild(ov);
+      ov.querySelector("#log-viewer-close").onclick = closeBattleLogViewer;
+      ov.addEventListener("click", (e) => {
+        if (e.target === ov) closeBattleLogViewer();
+      });
+    }
+    const body = ov.querySelector("#log-viewer-body");
+    ov.querySelector("#log-viewer-title").textContent =
+      "戦闘ログ" + (battleLogLabel ? "（" + battleLogLabel + "）" : "");
+    body.innerHTML = battleLogFull.length
+      ? logLinesHtml(battleLogFull)
+      : '<div class="log-line log-sys">まだ戦闘ログはありません。</div>';
+    ov.classList.add("active");
+    body.scrollTop = body.scrollHeight;
+  }
+
+  function closeBattleLogViewer() {
+    const ov = document.getElementById("log-viewer");
+    if (ov) ov.classList.remove("active");
   }
 
   // 敵欄がスクロールできて、まだ下に敵が残っている間だけヒントを出す
@@ -9611,18 +9952,38 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       if (combat.selectedSkill === sid) btn.classList.add("selected");
       const cost = sk.youriki || 0;
       const can = p.youriki >= cost;
-      btn.disabled = !can;
-      let costStr = "";
-      if (cost) costStr += "妖力" + cost + " ";
+      // 押せないボタンも理由を読めるよう disabled にはしない（押しても何も起きない）
+      btn.disabled = false;
+      btn.classList.toggle("skill-unavailable", !can);
+      btn.setAttribute("aria-disabled", can ? "false" : "true");
+      const targetStr = sk.target === "all" ? "【敵全体】" : "【敵1体】";
+      const costStr = cost ? "妖力" + cost : "消費なし";
+      let lackStr = "";
+      if (!can) {
+        lackStr =
+          "妖力が" + (cost - p.youriki) + "足りません（現在" + p.youriki + "／必要" + cost + "）";
+        btn.title = lackStr;
+      } else {
+        btn.removeAttribute("title");
+      }
       btn.innerHTML =
         '<span class="sk-name">' +
         sk.name +
-        '</span><span class="sk-cost">' +
+        '<span class="sk-target">' +
+        targetStr +
+        "</span></span>" +
+        '<span class="sk-cost">' +
         sk.desc +
-        (costStr ? " / " + costStr.trim() : " / 消費なし") +
-        "</span>";
+        " / " +
+        costStr +
+        "</span>" +
+        (lackStr ? '<span class="sk-lack">' + lackStr + "</span>" : "");
       btn.onclick = () => {
         if (!combat || combat.finished || combat.turn !== "player") return;
+        if (state.player.youriki < cost) {
+          addLog(sk.name + "：" + lackStr, "sys");
+          return;
+        }
         if (sk.target === "self") {
           executeSkill(sid, -1);
         } else if (sk.target === "all") {
@@ -9646,6 +10007,11 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     return combat.enemies.filter((e) => !e.dead);
   }
 
+
+  /** 「髪を収集」の攻撃上昇が効いている攻撃のログに付ける印 */
+  function buffMark(dmgBonus) {
+    return dmgBonus > 0 ? "（攻撃上昇中）" : "";
+  }
 
   /** Player skill damage vs one enemy (uses 攻撃力 + skill power − enemy DEF). */
   function calcPlayerSkillDamage(sk, enemy, dmgBonus) {
@@ -9730,7 +10096,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         if (enemyEvadesYura(e)) return;
         const dmg = calcPlayerSkillDamage(sk, e, dmgBonus);
         e.hp -= dmg;
-        addLog("紅霞！ " + e.name + "に" + dmg + "ダメージ！", "dmg");
+        addLog("紅霞！ " + e.name + "に" + dmg + "ダメージ！" + buffMark(dmgBonus), "dmg");
         if (e.hp <= 0) {
           e.dead = true;
           e.hp = 0;
@@ -9781,7 +10147,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         const dmg = calcPlayerSkillDamage(sk, e, dmgBonus);
         e.hp -= dmg;
         e.bound = Math.max(e.bound, sk.turns);
-        addLog(sk.name + "！ " + e.name + "に" + dmg + "、拘束" + sk.turns + "T", "dmg");
+        addLog(sk.name + "！ " + e.name + "に" + dmg + "、拘束" + sk.turns + "T" + buffMark(dmgBonus), "dmg");
         if (e.hp <= 0) {
           e.dead = true;
           e.hp = 0;
@@ -9809,7 +10175,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         let dmg = calcPlayerSkillDamage(sk, e, dmgBonus);
         if (sk.dmgScale) dmg = Math.max(1, Math.floor(dmg * sk.dmgScale));
         e.hp -= dmg;
-        addLog(sk.name + (sk.target === "all" ? "（全体）" : "") + "！ " + e.name + "に" + dmg + "ダメージ！", "dmg");
+        addLog(sk.name + (sk.target === "all" ? "（全体）" : "") + "！ " + e.name + "に" + dmg + "ダメージ！" + buffMark(dmgBonus), "dmg");
         if (e.hp <= 0) {
           e.dead = true;
           e.hp = 0;
@@ -10431,14 +10797,14 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       if (!el) return;
       const go = (e) => {
         e.preventDefault();
-        exploreMove(dx, dy);
+        queueExploreMove(dx, dy, false);
       };
       el.addEventListener("click", go);
       el.addEventListener(
         "touchstart",
         (e) => {
           e.preventDefault();
-          exploreMove(dx, dy);
+          queueExploreMove(dx, dy, false);
         },
         { passive: false }
       );
@@ -10524,7 +10890,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         if (mapKeys[e.key] && !(e.ctrlKey || e.metaKey)) {
           e.preventDefault();
           const d = mapKeys[e.key];
-          exploreMove(d[0], d[1]);
+          queueExploreMove(d[0], d[1], !!e.repeat);
         }
       }
       if (e.key === "s" && (e.ctrlKey || e.metaKey)) {
@@ -10540,6 +10906,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     const endingImg = $("#ending-img");
     if (endingImg) endingImg.src = ASSETS.dramatic;
 
+    ensureLogButtons();
     refreshTitle();
     loadPageOpenCount();
     showScreen("title");
