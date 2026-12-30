@@ -2430,6 +2430,8 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         nwPacks: {}, // 北の森の群れ：{ "層-番号": 倒した日(gameDay) }。復活日数を過ぎると再出現
         onsenUsed: {}, // 北の森の温泉：{ "層": 入った日(gameDay) }。1日あけるとまた入れる
         northWoodsPackRev: 1, // 1 = 北の森に見える群れを配置
+        endingCleared: false, // 新規ゲームは未クリア。旧セーブは読み込み時に null（不明）
+        freePlayAsked: false, // 旧セーブの自由行動確認を済ませたか
       },
       player: {
         name: "結羅",
@@ -2784,8 +2786,18 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     } catch (e) {}
   }
 
+  /** 保存直前の位置を記録する。探索中はその場、メニュー中は開いた地点。巣の中は記録しない。 */
+  function recordSavePosition() {
+    if (state.location === "nest") {
+      state.fieldMenuPos = null;
+      return;
+    }
+    if (explore && !exploreHairMode) rememberFieldMenuPos();
+  }
+
   function saveGame() {
     try {
+      recordSavePosition();
       // Always write mid-adventure slot (strip ending flag if present)
       writeSaveRaw(SAVE_KEY, cloneStateWithoutEnding(state));
       toast("セーブしました（冒険中）");
@@ -2934,6 +2946,10 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     // 北の森の群れ（2026-10）：旧セーブには記録がないので全群れ健在で始める。
     if (!state.flags.nwPacks || typeof state.flags.nwPacks !== "object" || Array.isArray(state.flags.nwPacks)) {
       state.flags.nwPacks = {};
+    }
+    // 旧セーブには未クリアの明示がない。新規ゲームの false と区別するため null にする。
+    if (!parsed.flags || !Object.prototype.hasOwnProperty.call(parsed.flags, "endingCleared")) {
+      state.flags.endingCleared = null;
     }
     if (!state.flags.onsenUsed || typeof state.flags.onsenUsed !== "object" || Array.isArray(state.flags.onsenUsed)) {
       state.flags.onsenUsed = {};
@@ -7155,11 +7171,13 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         pxFill(g, gaunt, [[3, 9, 2, 3], [11, 9, 2, 3]]);
         pxFill(g, blade, [[12, 5, 1, 5]]);
         pxDot(g, hilt, [[12, 4]]);
-        // bob from behind (big)
+        // bob from behind (big). 黒髪はそのまま、輪郭とリボンで後ろ姿と分かるようにする
+        pxFill(g, "#8d8798", [[2, 1, 1, 8], [13, 1, 1, 8], [3, 0, 10, 1], [3, 9, 10, 1]]);
         pxFill(g, hair, [[3, 1, 10, 8]]);
-        pxFill(g, hairHi, [[6, 2, 4, 3]]);
-        pxFill(g, ribbon, [[5, 2, 6, 1]]);
-        pxDot(g, ribbon, [[7, 1], [8, 1]]);
+        pxFill(g, hairHi, [[6, 3, 4, 3]]);
+        pxFill(g, ribbon, [[4, 2, 8, 1]]);
+        pxDot(g, ribbon, [[6, 1], [7, 1], [8, 1], [9, 1]]);
+        pxDot(g, "#ff5a78", [[5, 2], [10, 2]]);
         pxDot(g, thread, [[2, 11], [13, 11]]);
       } else if (facing === 1) {
         // RIGHT
@@ -8776,23 +8794,47 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     const t = built.tiles[y][x];
     return t !== "#" && t !== "~";
   }
+  function northWoodsEntrancePos(mapId) {
+    const m = getExploreMap(mapId);
+    const st = (m && m.starts && (m.starts.south || m.starts.default)) || [20, 23];
+    return { mapId: mapId, x: st[0] | 0, y: st[1] | 0, facing: 2, steps: 0 };
+  }
+
+  function resumeSavedFieldPos(pos) {
+    state._exploreResume = { mapId: pos.mapId, x: pos.x | 0, y: pos.y | 0, steps: pos.steps || 0 };
+    enterExplore(pos.mapId, { resume: true, skipWalkIntro: true });
+    state._exploreResume = null;
+    if (explore && explore.x === (pos.x | 0) && explore.y === (pos.y | 0)) {
+      exploreFacing = pos.facing >= 0 && pos.facing <= 3 ? pos.facing : 2;
+      renderExplore();
+    }
+  }
+
   /** ハブの「フィールドを歩く」：記録地点があればそこから、なければ従来どおり */
   function walkFieldFromHub() {
+    if (state.location === "nest") {
+      state.fieldMenuPos = null;
+      enterExplore("overworld", { from: "nest", skipWalkIntro: state.flags.forestIntroSeen });
+      return;
+    }
+    const layer = northWoodsLayerOf(state.location);
+    if (layer > 0) {
+      const pos = state.fieldMenuPos;
+      const sameLayer = pos && pos.mapId === state.location;
+      const usable =
+        sameLayer &&
+        validFieldMenuPos(pos) &&
+        !nwAlivePackAt(pos.mapId, pos.x | 0, pos.y | 0);
+      resumeSavedFieldPos(usable ? pos : northWoodsEntrancePos(state.location));
+      return;
+    }
     const pos = state.fieldMenuPos;
-    const raidPending = !!(state.nestRaid && state.nestRaid.turnsLeft > 0);
-    if (state.location !== "nest" && !raidPending && validFieldMenuPos(pos)) {
-      state._exploreResume = { mapId: pos.mapId, x: pos.x | 0, y: pos.y | 0, steps: pos.steps || 0 };
-      enterExplore(pos.mapId, { resume: true, skipWalkIntro: true });
-      state._exploreResume = null;
-      if (explore && explore.x === (pos.x | 0) && explore.y === (pos.y | 0)) {
-        exploreFacing = pos.facing >= 0 && pos.facing <= 3 ? pos.facing : 2;
-        renderExplore();
-      }
+    if (validFieldMenuPos(pos)) {
+      resumeSavedFieldPos(pos);
       return;
     }
     state.fieldMenuPos = null;
-    const from = state.location === "nest" ? "nest" : "default";
-    enterExplore("overworld", { from: from, skipWalkIntro: state.flags.forestIntroSeen });
+    enterExplore("overworld", { from: "default", skipWalkIntro: state.flags.forestIntroSeen });
   }
 
   /** Open hub then immediately offer to walk — used after stories */
@@ -9160,6 +9202,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       explore.mapId = "overworld";
       explore.encounterLock = false;
       bumpOffNestMarker();
+      exploreFacing = 2; // 巣から出た直後は正面（下向き）
       showScreen("explore");
       renderExplore();
       setExploreMsg("黒髪の玉を出てフィールドへ。");
@@ -10739,6 +10782,39 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     }
     if (recoverStuckNestDefeat()) return;
     enterMap();
+    maybeAskLegacyFreePlay();
+  }
+
+  /** 旧セーブ：自由行動の印がなく、クリア済みデータがあるときだけ一度確認する */
+  function maybeAskLegacyFreePlay() {
+    const f = state.flags;
+    if (!f || f.freePlay || f.freePlayAsked) return;
+    if (f.endingCleared === false) return;
+    if (!hasClearSave()) return;
+    $("#modal-title").textContent = "確認";
+    $("#modal-body").textContent = "結末のあとの自由行動ですか？";
+    $("#modal-btns").innerHTML = "";
+    const finish = (yes) => {
+      if (yes) state.flags.freePlay = true;
+      state.flags.freePlayAsked = true;
+      hideModal();
+      try {
+        writeSaveRaw(SAVE_KEY, cloneStateWithoutEnding(state));
+      } catch (e) {}
+      renderMap();
+      refreshAllHuds();
+    };
+    const yes = document.createElement("button");
+    yes.className = "btn btn-gold";
+    yes.textContent = "はい";
+    yes.onclick = () => finish(true);
+    const no = document.createElement("button");
+    no.className = "btn";
+    no.textContent = "いいえ";
+    no.onclick = () => finish(false);
+    $("#modal-btns").appendChild(yes);
+    $("#modal-btns").appendChild(no);
+    showModal();
   }
 
   function continueClearGame() {
