@@ -270,16 +270,23 @@ a.top-link { text-decoration: none; display: inline-block; }
 .stat-val { width: 4.5em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); flex-shrink: 0; }
 
 /* ===== Story ===== */
+#screen-story.active {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
 #screen-story .story-area {
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   min-height: 0;
   gap: 10px;
   margin-top: 10px;
+  overflow: hidden;
 }
 .story-visual {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   min-height: 0;
   max-height: none;
   display: flex;
@@ -288,7 +295,7 @@ a.top-link { text-decoration: none; display: inline-block; }
   background: var(--panel2);
   border: 1px solid var(--border);
   position: relative;
-  overflow: visible;
+  overflow: hidden;
 }
 .story-visual img {
   display: block;
@@ -296,7 +303,7 @@ a.top-link { text-decoration: none; display: inline-block; }
   width: auto;
   height: auto;
   max-width: min(100%, 520px);
-  max-height: none;
+  max-height: 100%;
   object-fit: contain;
   object-position: center top;
   filter: drop-shadow(0 0 20px rgba(196,30,58,0.3));
@@ -316,10 +323,11 @@ a.top-link { text-decoration: none; display: inline-block; }
   border: 1px solid var(--border-gold);
   padding: 14px 16px;
   min-height: 110px;
-  max-height: 46vh;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  flex-shrink: 0;
+  max-height: min(46vh, 100%);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
 }
 .dialogue-speaker {
   color: var(--gold);
@@ -328,25 +336,34 @@ a.top-link { text-decoration: none; display: inline-block; }
   margin-bottom: 6px;
   letter-spacing: 0.1em;
 }
+.dialogue-speaker { flex-shrink: 0; }
 .dialogue-text {
   font-size: 0.95rem;
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  min-height: 3.4em;
+  min-height: 3.2em;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 5.6rem;
 }
 .dialogue-choices {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
+  flex-shrink: 0;
+  padding-right: 5.6rem;
 }
+.dialogue-box { padding-bottom: 36px; }
 .dialogue-hint {
   text-align: right;
   font-size: 0.7rem;
   color: var(--text-dim);
   margin-top: 6px;
+  flex-shrink: 0;
 }
 
 /* ===== Map ===== */
@@ -1030,9 +1047,9 @@ a.top-link { text-decoration: none; display: inline-block; }
   overflow-y: auto;
 }
 #screen-story .story-area {
-  overflow: visible;
-  flex: 0 0 auto;
-  min-height: auto;
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .stat-row { min-width: 0; flex-wrap: wrap; }
 .hud-shards { overflow-wrap: anywhere; }
@@ -1055,11 +1072,11 @@ a.top-link { text-decoration: none; display: inline-block; }
 @media (max-width: 520px) {
   .hud { flex-wrap: wrap; }
   .hud-portrait { width: 64px; height: auto; }
-  .story-visual { max-height: none; overflow: visible; }
-  .story-visual img { max-height: none; max-width: 100%; height: auto; }
+  .story-visual { max-height: none; overflow: hidden; }
+  .story-visual img { max-height: 100%; max-width: 100%; height: auto; }
   .title-portrait,
   .ending-portrait { max-width: min(100%, 92vw); height: auto; }
-  .dialogue-box { max-height: none; }
+  .dialogue-box { max-height: min(42vh, 100%); overflow: hidden; }
   .world-map-view { padding: 8px; }
   .world-map-header h2 { font-size: 1.05rem; letter-spacing: 0.08em; }
 }
@@ -1839,18 +1856,25 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     return out;
   }
   function nestRaidPartySummary(party) {
+    const lead = party[0];
     const c = { hunter: 0, monk: 0, miko: 0 };
-    party.forEach((e) => {
+    // 頭は名前で出すので、種類の人数には含めない（含めると頭を二重に数えて1人多く見える）
+    party.forEach((e, i) => {
+      if (i === 0) return;
       if (e.raidKind) c[e.raidKind]++;
     });
-    const lead = party[0];
+    const followers = [];
+    if (c.hunter) followers.push("退治屋×" + c.hunter);
+    if (c.monk) followers.push("法師×" + c.monk);
+    if (c.miko) followers.push("巫女×" + c.miko);
     const lvs = party.map((e) => e.level || 0);
     return (
       String(lead.name).replace(/ Lv\d+$/, "") +
       "（Lv" +
       lead.level +
       "）率いる " +
-      "退治屋×" + c.hunter + "・法師×" + c.monk + "・巫女×" + c.miko +
+      (followers.length ? followers.join("・") : "手下なし") +
+      "・全" + party.length + "人" +
       "（Lv" + Math.min.apply(null, lvs) + "〜" + Math.max.apply(null, lvs) + "）"
     );
   }
@@ -2662,6 +2686,10 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   function getNextObjective() {
     const f = state.flags;
     if (f.ending) return "次：結末を見届けたあと、自由に狩れ";
+    if (f.freePlay) {
+      if (!f.northWoodsEntered) return "自由行動：北の森へ……あたしの狩りは、まだ終わらない";
+      return "自由行動：北の森の奥へ……あたしの狩りは、まだ終わらない";
+    }
     if (!f.nestAwake) return "次：巣で目覚める";
     if (!f.hairGathered) return "次：黒髪を集める";
     if (state.nestRaid && state.nestRaid.turnsLeft > 0) {
@@ -3228,6 +3256,21 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
    * 巣防衛の敗北（魂櫛HPが0）。フィールド戦闘とは別。
    * 全裸ポートレート＋選択：死 / 命乞い（奉仕→毒で逆転勝利）
    */
+  /** 巣防衛で服装0のまま奇襲が残ったセーブを、敗北の選択へ戻す。羞恥逃亡の途中なら服装を戻す。 */
+  function recoverStuckNestDefeat() {
+    if (!state.nestRaid || !(state.nestRaid.turnsLeft > 0)) return false;
+    if (!state.player || state.player.clothes > 0) return false;
+    if (state.player.comb <= 0) return false;
+    if (state._pendingClothesRestore != null) {
+      state.player.clothes = state._pendingClothesRestore;
+      state._pendingClothesRestore = null;
+      state._resumeNestDefense = null;
+      return false;
+    }
+    showNestDefeatChoice();
+    return true;
+  }
+
   function showNestDefeatChoice() {
     // 魂櫛0なら選択肢を出さず、その場で死亡（最優先）
     if (state.player.comb <= 0) {
@@ -5181,6 +5224,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
 
   function beginNestDefense() {
     state.fieldMenuPos = null;
+    if (recoverStuckNestDefeat()) return;
     if (!state.nestRaid) {
       enterMap();
       return;
@@ -6242,6 +6286,8 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     tiles[1][4] = ".";
     tiles[1][5] = "Z";
     tiles[1][6] = ".";
+    // 北ゲート直下（巣の見た目の先端）は通路。ここが巣マスだと、ゲート手前の横移動で巣メニューが開く。
+    if (tiles[2][5] === "N") tiles[2][5] = ".";
     landmarks.push({ ch: "Z", x: 5, y: 1, shape: "exit" });
     const rows = tiles.map((r) => r.join(""));
     const starts = {
@@ -8902,6 +8948,19 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     }
   }
 
+  function redrawExploreSoon() {
+    const redraw = () => {
+      if (!explore) return;
+      const scr = document.getElementById("screen-explore");
+      if (!scr || !scr.classList.contains("active")) return;
+      drawExploreCanvas(performance.now());
+    };
+    requestAnimationFrame(() => {
+      redraw();
+      requestAnimationFrame(redraw);
+    });
+  }
+
   function exitNestToField() {
     hideModal();
     state.location = "overworld";
@@ -8914,9 +8973,11 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       setExploreMsg("黒髪の玉を出てフィールドへ。");
       refreshAllHuds();
       updateExploreHairButtons();
+      redrawExploreSoon();
       return;
     }
     enterExplore("overworld", { from: "nest", skipWalkIntro: state.flags.forestIntroSeen });
+    redrawExploreSoon();
   }
 
   function returnToNestExplore() {
@@ -9925,6 +9986,10 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     if (combat.finished || combat.turn === "ended") {
       if (pendingVictory) {
         showCombatContinueButton("勝利！");
+      } else if (combat.nestDefeatPending) {
+        // 巣防衛の服装0：敗北の選択が出るまで「戦闘終了」を出さない（押すと奇襲が残ったまま戻ってしまう）
+        const panelWait = $("#skill-panel");
+        if (panelWait) panelWait.innerHTML = '<div style="color:var(--gold);text-align:center;padding:8px">敗北……</div>';
       } else {
         // Still offer escape hatch so combat UI never softlocks
         showCombatContinueButton("戦闘終了");
@@ -10339,6 +10404,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       if (cp) cp.src = ASSETS.nude;
       $$(".hud-portrait").forEach((img) => (img.src = ASSETS.nude));
       combat.turn = "ended";
+      combat.nestDefeatPending = true;
       renderCombat();
       combatTimeout(() => {
         if (combat && !combat.finished) {
@@ -10479,6 +10545,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       triggerEnding(state.flags.ending);
       return;
     }
+    if (recoverStuckNestDefeat()) return;
     enterMap();
   }
 
@@ -10492,6 +10559,8 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       triggerEnding(state.flags.ending);
       return;
     }
+    state.flags.freePlay = true;
+    if (recoverStuckNestDefeat()) return;
     enterMap();
   }
 
@@ -10780,6 +10849,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     $("#btn-ending-map").onclick = () => {
       // Allow free roam after ending
       state.flags.ending = null;
+      state.flags.freePlay = true;
       enterMap();
     };
 
