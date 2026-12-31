@@ -3570,6 +3570,8 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     }
     const top = document.getElementById("raid-close-top");
     if (top) top.hidden = true;
+    // 会話や遭遇の窓を閉じたあと、地図と結羅を描き直す
+    if (typeof redrawExploreSoon === "function") redrawExploreSoon();
   }
 
   /** Pure dismiss for the nest-attack notice. Does not spend a turn or start combat. */
@@ -6547,6 +6549,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       hideModal();
       if (explore) explore.encounterLock = false;
       setExploreMsg(ready ? "温泉をあとにした。" : "今日はもう入った温泉だ。また明日にしましょう。");
+      redrawExploreSoon();
     });
     showModal();
   }
@@ -7171,13 +7174,13 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         pxFill(g, gaunt, [[3, 9, 2, 3], [11, 9, 2, 3]]);
         pxFill(g, blade, [[12, 5, 1, 5]]);
         pxDot(g, hilt, [[12, 4]]);
-        // bob from behind (big). 黒髪はそのまま、輪郭とリボンで後ろ姿と分かるようにする
-        pxFill(g, "#8d8798", [[2, 1, 1, 8], [13, 1, 1, 8], [3, 0, 10, 1], [3, 9, 10, 1]]);
+        // bob from behind (big). 黒髪はそのまま。四角い枠は描かず、リボンと髪の艶で後ろ姿と分かるようにする
         pxFill(g, hair, [[3, 1, 10, 8]]);
-        pxFill(g, hairHi, [[6, 3, 4, 3]]);
-        pxFill(g, ribbon, [[4, 2, 8, 1]]);
-        pxDot(g, ribbon, [[6, 1], [7, 1], [8, 1], [9, 1]]);
-        pxDot(g, "#ff5a78", [[5, 2], [10, 2]]);
+        pxFill(g, hairHi, [[5, 4, 2, 4], [9, 4, 2, 4]]);
+        pxDot(g, "#4a4a58", [[6, 5], [9, 6], [7, 7]]);
+        pxFill(g, ribbon, [[4, 2, 8, 2]]);
+        pxDot(g, "#ff5a78", [[5, 2], [6, 2], [9, 2], [10, 2], [7, 1], [8, 1]]);
+        pxDot(g, ribbon, [[3, 3], [12, 3]]);
         pxDot(g, thread, [[2, 11], [13, 11]]);
       } else if (facing === 1) {
         // RIGHT
@@ -8190,6 +8193,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         hideModal();
         if (explore) explore.encounterLock = false;
         setExploreMsg("先へ進む。");
+        redrawExploreSoon();
       };
       $("#modal-btns").append(yes, no);
       return;
@@ -8703,6 +8707,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         if (explore) explore.encounterLock = false;
         toast("回避成功！");
         setExploreMsg("素早さで野良をやり過ごした。");
+        redrawExploreSoon();
       } else {
         toast("素早さが足りない！ 回避失敗！");
         startWildFight();
