@@ -609,27 +609,49 @@ a.top-link { text-decoration: none; display: inline-block; }
 }
 
 /* ===== Status toast ===== */
+/* The notice occupies its own row and pushes the content down. */
 .toast {
-  position: absolute;
-  top: 20%;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
+  flex: 0 0 auto;
+  align-self: center;
+  width: calc(100% - 16px);
+  margin: 6px 8px;
   background: rgba(20,10,16,0.95);
   border: 1px solid var(--gold);
+  border-radius: 4px;
   color: var(--gold);
-  padding: 10px 20px;
-  z-index: 100;
+  padding: 6px 12px;
+  z-index: 500;
   display: none;
   font-size: 0.9rem;
-  letter-spacing: 0.1em;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 .toast.show { display: block; animation: fadeToast 1.8s ease forwards; }
 @keyframes fadeToast {
-  0% { opacity: 0; transform: translateX(-50%) translateY(-8px); }
-  15% { opacity: 1; transform: translateX(-50%) translateY(0); }
+  0% { opacity: 0; }
+  15% { opacity: 1; }
   80% { opacity: 1; }
   100% { opacity: 0; }
+}
+#app.toast-active > .screen.active {
+  flex: 1 1 0;
+  height: calc(100% - var(--toast-space));
+  min-height: 0;
+  max-height: calc(100% - var(--toast-space));
+  overflow-y: auto;
+}
+#app.toast-active > .overlay,
+#app.toast-active > .world-map-view,
+#app.toast-active > .log-viewer {
+  top: var(--toast-space);
+}
+#app.toast-active > .overlay.raid-urgent {
+  top: var(--toast-bottom);
 }
 
 /* scrollbar */
@@ -2501,6 +2523,26 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   }
 
   let toastTimer = null;
+  let toastResizeObserver = null;
+
+  // Reserve a separate row above the current screen or dialog.
+  function syncToastSpace() {
+    const t = $("#toast");
+    const app = $("#app");
+    if (!t || !app) return;
+    if (t.classList.contains("show") && t.style.display !== "none") {
+      const cs = getComputedStyle(t);
+      const h = t.getBoundingClientRect().height +
+        (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+      app.style.setProperty("--toast-space", Math.ceil(h) + "px");
+      app.style.setProperty("--toast-bottom", Math.ceil(t.getBoundingClientRect().bottom + (parseFloat(cs.marginBottom) || 0)) + "px");
+      app.classList.add("toast-active");
+    } else {
+      app.classList.remove("toast-active");
+      app.style.removeProperty("--toast-space");
+      app.style.removeProperty("--toast-bottom");
+    }
+  }
 
   function hideToast() {
     const t = $("#toast");
@@ -2512,6 +2554,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     t.classList.remove("show");
     t.textContent = "";
     t.style.display = "none";
+    syncToastSpace();
   }
 
   function toast(msg) {
@@ -2521,11 +2564,20 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       clearTimeout(toastTimer);
       toastTimer = null;
     }
+    if (!toastResizeObserver) {
+      if (typeof ResizeObserver !== "undefined") {
+        toastResizeObserver = new ResizeObserver(syncToastSpace);
+        toastResizeObserver.observe(t);
+      }
+      window.addEventListener("resize", syncToastSpace);
+      t.setAttribute("role", "status");
+    }
     t.style.display = "block";
     t.textContent = msg;
     t.classList.remove("show");
     void t.offsetWidth;
     t.classList.add("show");
+    syncToastSpace();
     toastTimer = setTimeout(hideToast, 1800);
   }
 
@@ -7192,23 +7244,57 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
         // hair threads
         pxDot(g, thread, [[2, 11], [1, 12], [13, 11], [14, 12]]);
       } else if (facing === 0) {
-        // UP — back
-        if (walk) pxFill(g, boot, [[5, 13, 2, 2], [9, 12, 2, 3]]);
-        else pxFill(g, boot, [[5, 12, 2, 3], [9, 13, 2, 2]]);
-        pxFill(g, suit, [[5, 8, 6, 4]]);
-        pxFill(g, sash, [[4, 9, 8, 2]]);
-        pxDot(g, sashDark, [[5, 9], [7, 10], [9, 9]]);
-        pxFill(g, gaunt, [[3, 9, 2, 3], [11, 9, 2, 3]]);
-        pxFill(g, blade, [[12, 5, 1, 5]]);
-        pxDot(g, hilt, [[12, 4]]);
-        // bob from behind (big). 黒髪はそのまま。四角い枠は描かず、リボンと髪の艶で後ろ姿と分かるようにする
-        pxFill(g, hair, [[3, 1, 10, 8]]);
-        pxFill(g, hairHi, [[5, 4, 2, 4], [9, 4, 2, 4]]);
-        pxDot(g, "#4a4a58", [[6, 5], [9, 6], [7, 7]]);
-        pxFill(g, ribbon, [[4, 2, 8, 2]]);
-        pxDot(g, "#ff5a78", [[5, 2], [6, 2], [9, 2], [10, 2], [7, 1], [8, 1]]);
-        pxDot(g, ribbon, [[3, 3], [12, 3]]);
-        pxDot(g, thread, [[2, 11], [13, 11]]);
+        // UP — back: rounded black hair, red bow, ponytail and visible outfit.
+        // Both walking frames are defined here; the ponytail sways while walking.
+        const backPalette = {"K": "#0a0a0c", "H": "#2c2c34", "B": "#4a4a58", "A": "#5d6585", "R": "#c41e3a", "r": "#ff5a78", "S": "#f2d4c8", "U": "#101018", "V": "#2a2a3a", "O": "#e87820", "o": "#c45810", "D": "#1a2848", "d": "#34507e", "G": "#d4af37", "T": "#ff3040"};
+        const backFrames = [
+          [
+            "................",
+            ".....KKKKKK.....",
+            "....KHBHKHBK....",
+            "...KKABKKBAKK...",
+            "...KKRRKKRRKK...",
+            "...KKRrRRRrKK...",
+            "..GKKRKHBKRKK...",
+            "..R.KSKHBKSK....",
+            "..RSSVKHAKVSS...",
+            "..RDDOKHBKODD...",
+            "...SSoOKKOOSS...",
+            ".....VVKUVV...T.",
+            ".....SS..SS..T..",
+            ".....Dd..Dd.....",
+            ".....DD..DD.....",
+            "................",
+          ],
+          [
+            "................",
+            ".....KKKKKK.....",
+            "....KHBHKHBK....",
+            "...KKABKKBAKK...",
+            "...KKRRKKRRKK...",
+            "...KKRrRRRrKK...",
+            "..GKKRKHBKRKK...",
+            "..R.KSSKHBKK....",
+            "..RSSVVKHAKSS...",
+            "..RDDOOOKHBKD...",
+            "...SSoOOOKKSS...",
+            ".....VVUUKV...T.",
+            ".....SS..Dd..T..",
+            ".....Dd..DD.....",
+            ".....DD.........",
+            "................",
+          ],
+        ];
+        const back = backFrames[walk];
+        back.forEach((row, y) => {
+          for (let x = 0; x < row.length; x++) {
+            const ch = row[x];
+            if (ch !== ".") {
+              g.fillStyle = backPalette[ch];
+              g.fillRect(x, y, 1, 1);
+            }
+          }
+        });
       } else if (facing === 1) {
         // RIGHT
         if (walk) {
