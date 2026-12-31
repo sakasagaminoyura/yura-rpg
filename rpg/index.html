@@ -249,7 +249,7 @@ a.top-link { text-decoration: none; display: inline-block; }
   gap: 6px;
   font-size: 0.75rem;
 }
-.stat-label { width: 3.2em; color: var(--text-dim); flex-shrink: 0; }
+.stat-label { width: auto; min-width: 3.2em; color: var(--text-dim); flex-shrink: 0; white-space: nowrap; }
 .bar {
   flex: 1;
   height: 10px;
@@ -267,7 +267,7 @@ a.top-link { text-decoration: none; display: inline-block; }
 .bar-hp .bar-fill { background: linear-gradient(90deg, #8b1520, var(--hp)); }
 .bar-hair .bar-fill { background: linear-gradient(90deg, #5a2d7a, var(--hair)); }
 .bar-sword .bar-fill { background: linear-gradient(90deg, #8b2a1a, var(--sword)); }
-.stat-val { width: 4.5em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); flex-shrink: 0; }
+.stat-val { width: auto; min-width: 5.6em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); flex-shrink: 0; white-space: nowrap; }
 
 /* ===== Story ===== */
 #screen-story.active {
@@ -654,6 +654,8 @@ a.top-link { text-decoration: none; display: inline-block; }
   font-size: 0.75em;
   color: var(--text-dim);
 }
+.bar-comb.comb-away .stat-label { min-width: 5.4em; }
+.stat-row:has(.hud-objective) { align-items: flex-start; margin-top: 3px; }
 
 /* 巣の奇襲バナー */
 .raid-banner {
@@ -3189,7 +3191,7 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     const top0 = document.getElementById("raid-close-top");
     if (top0) top0.hidden = true;
     $("#modal-title").textContent = "GAME OVER";
-    $("#modal-body").textContent = reason + "\n\n巣穴からやり直すこともできる。";
+    $("#modal-body").textContent = reason + "\n\n巣穴からやり直すこともできる。\n復活するとレベルが5下がる（最低Lv1）。";
     if (state.player.comb <= 0) {
       const dimg = document.createElement("img");
       dimg.src = ASSETS.death;
@@ -3211,19 +3213,44 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     const b2 = document.createElement("button");
     b2.className = "btn";
     b2.textContent = "巣穴で復活";
+    let reviveUsed = false;
     b2.onclick = () => {
+      if (reviveUsed) return;
+      reviveUsed = true;
+      b2.disabled = true;
       hideModal();
       combDeathActive = false;
       state.nestRaid = null;
-      state.player.clothes = Math.floor(state.player.maxClothes * 0.6);
-      state.player.maxComb = MAX_COMB;
-      state.player.comb = MAX_COMB;
-      state.player.youriki = Math.floor(state.player.maxYouriki * 0.5);
+      const p = state.player;
+      const before = Math.max(1, Math.floor(p.level || 1));
+      const next = Math.max(1, before - 5);
+      const drop = before - next;
+      // B2式：レベル分だけ下げ、物語などの上乗せは残す
+      p.maxClothes = Math.max(1, p.maxClothes + yuraClothesBaseAt(next) - yuraClothesBaseAt(before));
+      p.maxYouriki = Math.max(1, p.maxYouriki - LEVEL_YOURIKI_GROWTH * drop);
+      p.atk = Math.max(BASE_ATK, (p.atk || BASE_ATK) - LEVEL_ATK_GROWTH * drop);
+      p.level = next;
+      p.def = yuraDefAt(next);
+      p.spd = yuraSpdAt(next);
+      p.exp = 0;
+      p.clothes = Math.floor(p.maxClothes * 0.6);
+      p.maxComb = MAX_COMB;
+      p.comb = MAX_COMB;
+      p.youriki = Math.floor(p.maxYouriki * 0.5);
       state.location = "nest";
       state.inCombat = false;
       combat = null;
       explore = null;
+      state.fieldMenuPos = null;
+      try {
+        writeSaveRaw(SAVE_KEY, cloneStateWithoutEnding(state));
+      } catch (e) {}
       openNestHub();
+      const msg =
+        drop > 0
+          ? "巣穴で復活した。レベルが" + drop + "下がった（Lv" + before + "→Lv" + next + "）。経験値は0に戻った。"
+          : "巣穴で復活した。レベルはLv1のまま。経験値は0に戻った。";
+      toast(msg);
     };
     $("#modal-btns").append(b1, b2);
     showModal();
@@ -6857,11 +6884,11 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
     nest: "巣はメニューのみ（歩行なし）",
     overworld: "大フィールド（森含む）　巣の北ゲート＝北の森1〜5層（最奥約Lv1200）　黒髪玉＝巣　F＝退治屋　南の草（稀に龍）",
     forest: "大フィールド（森含む）　巣の北ゲート＝北の森1〜5層（最奥約Lv1200）　黒髪玉＝巣　F＝退治屋　南の草（稀に龍）",
-    northwoods1: "北の森1層　南＝巣へ　北＝2層　野良Lv20〜80（奥ほど強い・竜も出る）",
-    northwoods2: "北の森2層　南＝1層　北＝3層　野良Lv80〜250（奥ほど強い）",
-    northwoods3: "北の森3層　南＝2層　北＝4層　野良Lv250〜500（奥ほど強い）",
-    northwoods4: "北の森4層　南＝3層　北＝5層　野良Lv500〜900（奥ほど強い）",
-    northwoods5: "北の森5層（最奥）　南＝4層　野良Lv900〜1200（奥ほど強い）",
+    northwoods1: "北の森1層　南＝巣へ　北＝2層　野良Lv20〜80（奥ほど強い・竜も出る）　経験値 ×1",
+    northwoods2: "北の森2層　南＝1層　北＝3層　野良Lv80〜250（奥ほど強い）　経験値 ×3",
+    northwoods3: "北の森3層　南＝2層　北＝4層　野良Lv250〜500（奥ほど強い）　経験値 ×6",
+    northwoods4: "北の森4層　南＝3層　北＝5層　野良Lv500〜900（奥ほど強い）　経験値 ×8",
+    northwoods5: "北の森5層（最奥）　南＝4層　野良Lv900〜1200（奥ほど強い）　経験値 ×10",
   };
 
   function pxFill(g, color, rects) {
@@ -8607,9 +8634,11 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
       state.player.youriki = clamp(state.player.youriki + yk, 0, state.player.maxYouriki);
       addLog("妖力 +" + yk + "！", "heal");
       if (pack.boss) {
-        const bonus = 200 * layer;
+        const mult = NORTH_WOODS_EXP_MULT[layer] || 1;
+        const bonus = 200 * layer * mult;
         state.player.exp += bonus;
         addLog("主討伐ボーナス EXP +" + bonus + "！", "heal");
+        if (mult > 1) addLog(northWoodsExpBonusText(layer, mult), "sys");
         if (applyLevelUps(state.player) > 0) {
           addLog("レベルアップ！ Lv" + state.player.level, "sys");
           toast("レベルアップ！");
@@ -9637,14 +9666,28 @@ textarea.gb-input { min-height: 96px; resize: vertical; }
   }
 
   // ---------- Combat ----------
+  // 北の森：奥の層ほど経験値が増える。1層は従来どおり。
+  const NORTH_WOODS_EXP_MULT = { 1: 1, 2: 3, 3: 6, 4: 8, 5: 10 };
+  function northWoodsExpLayer() {
+    if (combat && (combat.nestDefense || combat.remoteHair)) return 0;
+    return northWoodsLayerOf(state && state.location);
+  }
+  function northWoodsExpBonusText(layer, mult) {
+    return "北の森" + layer + "層ボーナス ×" + mult;
+  }
+
   function grantBattleExp(enemies) {
     const p = state.player;
-    const gained = (enemies || []).reduce((sum, enemy) => sum + expForEnemy(enemy), 0);
-    if (gained <= 0) return 0;
+    const base = (enemies || []).reduce((sum, enemy) => sum + expForEnemy(enemy), 0);
+    if (base <= 0) return 0;
+    const layer = northWoodsExpLayer();
+    const mult = NORTH_WOODS_EXP_MULT[layer] || 1;
+    const gained = Math.floor(base * mult);
     const hadUplevel = (enemies || []).some((enemy) => expLevelBonusRate(enemy) > 1);
 
     p.exp += gained;
     addLog("EXP +" + gained + "！" + (hadUplevel ? "（格上ボーナス）" : ""), "heal");
+    if (layer > 0) addLog(northWoodsExpBonusText(layer, mult), "sys");
     // Outside combat (e.g. 奉仕毒の逆転勝利) addLog is a no-op — toast instead
     if (!combat) toast("EXP +" + gained + "！");
 
